@@ -788,10 +788,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
           isAnytime: false,
           eyebrowLabel,
           dayNum: String(d.getDate()),
-          weekdayLabel:
-            isToday || isTomorrow
-              ? weekdayLabel
-              : `${mNum}/${d.getDate()}`,
+          weekdayLabel,
           shortDateText: `${mNum}/${d.getDate()}`,
           items: [],
         });
@@ -1290,7 +1287,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
               className="flex items-start gap-2.5 sm:gap-3"
               aria-label={group.isAnytime ? group.shortDateText : `${group.eyebrowLabel} ${group.shortDateText}`}
             >
-              {/* Left Sticky Date Rail (58px, iOS Calendar Push-Out Physics) */}
+              {/* Left Sticky Date Rail (iOS Calendar Push-Out Physics) */}
               <div className="sticky top-[64px] z-10 w-[58px] self-start shrink-0 flex flex-col items-center pt-1 pb-2 text-center select-none">
                 <span
                   className={`text-[10px] font-bold tracking-wide leading-none mb-1 ${
@@ -1314,34 +1311,34 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   {group.isAnytime ? <Clock className="w-4 h-4" strokeWidth={2} /> : group.dayNum}
                 </span>
 
-                <span className="text-[10px] font-medium text-slate-400 dark:text-neutral-400 mt-1 leading-none">
-                  {group.weekdayLabel}
+                <span className="text-[10px] font-semibold text-slate-400 dark:text-neutral-400 mt-1 leading-none">
+                  {group.isToday || group.isTomorrow || group.isAnytime
+                    ? group.weekdayLabel
+                    : group.shortDateText}
                 </span>
               </div>
 
-              {/* Right Chronological Timeline Axis + Compact Scannable Task Cards */}
+              {/* Right Chronological Task Column with Vertical Guide Line & Dots */}
               <div className="relative flex-1 min-w-0 pl-4 space-y-2.5">
                 {/* Continuous Hairline Vertical Guide */}
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute left-[4px] top-3 bottom-3 w-[1.5px] rounded-full bg-slate-200/85 dark:bg-white/12"
+                  className="pointer-events-none absolute left-[4px] top-4 bottom-4 w-[1.5px] rounded-full bg-slate-200/85 dark:bg-white/12"
                 />
 
                 {group.items.map(({ post, timeText, isUrgent, urgentText }) => {
                   const dotColor = getCategoryMeta(post.category).macaronDotColor;
                   const isBookmarked = effectivePinnedIds.includes(post.id);
                   const isOnlineTask = post.category === 'online_survey' || Boolean(post.isOnline);
-                  const localizedLoc = isOnlineTask
-                    ? lang === 'zh'
-                      ? '線上進行'
-                      : 'Online'
-                    : localizeLocationName(post.locationName, lang, post.locationNameEn);
-                  const rewardLabel =
-                    post.rewardAmount === 0
-                      ? lang === 'zh'
-                        ? '無酬互助'
-                        : 'Free'
-                      : `NT$ ${post.rewardAmount}`;
+                  const displayTitle =
+                    lang === 'en'
+                      ? post.titleEn || getCachedTranslation(post.title) || post.title
+                      : post.title;
+                  const displayLocation =
+                    lang === 'en'
+                      ? post.locationNameEn || localizeLocationName(post.locationName, 'en')
+                      : localizeLocationName(post.locationName, 'zh');
+                  const isExpired = isPostExpired(post, nowMs, Boolean(underReviewTaskIds?.has(post.id)));
                   const isCompleted =
                     post.status === 'completed' ||
                     post.status === 'closed' ||
@@ -1349,12 +1346,12 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
                   return (
                     <div key={post.id} className="relative">
-                      {/* Aligned Timeline Node Dot (Urgent orange-red within 2h) */}
+                      {/* Timeline Node Dot (Red glow for urgent <= 2h, pastel category tint otherwise) */}
                       <span
                         aria-hidden="true"
-                        className={`pointer-events-none absolute -left-[15.5px] top-[14px] w-2.5 h-2.5 rounded-full ring-[2px] ring-[#F8FAFC] dark:ring-[#121316] ${
+                        className={`pointer-events-none absolute -left-[16px] top-[18px] w-2.5 h-2.5 rounded-full ring-[2px] ring-[#F8FAFC] dark:ring-[#121316] transition-shadow ${
                           isUrgent
-                            ? 'bg-orange-500 shadow-[0_0_0_4px_rgba(249,115,22,0.22)]'
+                            ? 'bg-rose-500 shadow-[0_0_0_4px_rgba(244,63,94,0.22)]'
                             : ''
                         }`}
                         style={
@@ -1366,38 +1363,46 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         }
                       />
 
-                      {/* Compact Timeline-Specific Card */}
+                      {/* Compact Scannable Timeline Card */}
                       <div
+                        role="button"
+                        tabIndex={0}
                         onClick={() => onSelectPost(post)}
-                        className={`relative rounded-2xl px-3.5 py-2.5 space-y-1.5 transition-all cursor-pointer active:scale-[0.99] hover:border-slate-900/20 dark:hover:border-white/30 ${
-                          isCompleted ? 'opacity-45' : ''
-                        } ${LIQUID_GLASS_CARD} ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onSelectPost(post);
+                          }
+                        }}
+                        className={`relative rounded-2xl px-3.5 py-3 cursor-pointer transition-all active:scale-[0.99] space-y-1.5 ${
+                          isCompleted
+                            ? 'opacity-40'
+                            : isExpired
+                              ? 'opacity-45'
+                              : 'opacity-100'
+                        } ${
                           isUrgent
-                            ? 'border-orange-300/70 dark:border-orange-400/35 bg-orange-50/45 dark:bg-orange-500/[0.08]'
-                            : ''
+                            ? 'bg-rose-50/45 dark:bg-rose-500/[0.08] border border-rose-300/75 dark:border-rose-400/40 backdrop-blur-xl shadow-[0_6px_18px_rgba(244,63,94,0.08)]'
+                            : `${LIQUID_GLASS_CARD} hover:border-slate-900/20 dark:hover:border-white/30`
                         }`}
                       >
-                        {/* Top Row: Deadline / Urgent Countdown + Optional Pinned + Bookmark */}
+                        {/* Row 1: Concrete Deadline / Urgent Countdown + Optional Pinned + Bookmark */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            <span
-                              className={`text-[11px] font-mono tabular-nums leading-none ${
-                                isUrgent
-                                  ? 'font-bold text-orange-600 dark:text-orange-400'
-                                  : 'font-semibold text-slate-500 dark:text-neutral-400'
-                              }`}
-                            >
-                              {isUrgent ? urgentText : timeText}
-                            </span>
-
-                            {isUrgent && (
-                              <span className="text-[10px] font-mono text-orange-500/85 dark:text-orange-300/85 tabular-nums leading-none">
-                                ({timeText})
+                            {isUrgent ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums leading-none">
+                                <span>{urgentText}</span>
+                                <span className="font-mono font-semibold text-rose-500/80 dark:text-rose-300/80">
+                                  ({timeText})
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-mono font-semibold text-slate-500 dark:text-neutral-400 tabular-nums leading-none">
+                                {timeText}
                               </span>
                             )}
-
                             {isBookmarked && (
-                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-300 leading-none">
+                              <span className="px-1.5 py-0.5 rounded-md bg-amber-50/90 dark:bg-amber-500/18 text-amber-700 dark:text-amber-300 border border-amber-300/70 dark:border-amber-400/35 font-bold text-[10px] inline-flex items-center gap-0.5 shrink-0 leading-none">
                                 <Pin className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
                                 <span>{lang === 'zh' ? '已置頂' : 'Pinned'}</span>
                               </span>
@@ -1420,46 +1425,47 @@ export const FeedView: React.FC<FeedViewProps> = ({
                                   ? '收藏並置頂'
                                   : 'Bookmark & pin task'
                             }
-                            className="p-0.5 -mr-0.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 active:scale-125 transition-transform cursor-pointer shrink-0"
+                            className="p-1 -my-1 -mr-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 active:scale-125 transition-transform duration-150 cursor-pointer shrink-0"
                           >
                             <Bookmark
-                              className={`w-3.5 h-3.5 transition-colors ${
+                              className={`w-4 h-4 transition-colors ${
                                 isBookmarked
                                   ? 'fill-[#F59E0B] text-[#F59E0B]'
-                                  : 'text-slate-400 dark:text-slate-500 hover:text-amber-500'
+                                  : 'text-slate-400 dark:text-slate-500 hover:text-amber-500 dark:hover:text-amber-400'
                               }`}
                             />
                           </button>
                         </div>
 
-                        {/* Middle: Scannable Task Title */}
-                        <h3 className="text-[13px] sm:text-sm font-bold text-slate-900 dark:text-neutral-50 leading-snug line-clamp-1 sm:line-clamp-2">
-                          {lang === 'en' && post.titleEn
-                            ? post.titleEn
-                            : lang === 'en'
-                              ? getCachedTranslation(post.title) || post.title
-                              : post.title}
+                        {/* Row 2: Task Title */}
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50 line-clamp-2 leading-snug">
+                          {displayTitle}
                         </h3>
 
-                        {/* Bottom Row: Location Tag · Reward Amount */}
-                        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
-                          <span className="inline-flex items-center gap-1 text-slate-500 dark:text-neutral-400 min-w-0 truncate">
-                            {isOnlineTask ? (
-                              <Globe className="w-3 h-3 shrink-0 text-slate-400 dark:text-neutral-500" />
-                            ) : (
-                              <MapPin className="w-3 h-3 shrink-0 text-slate-400 dark:text-neutral-500" />
-                            )}
-                            <span className="truncate">{localizedLoc}</span>
-                          </span>
+                        {/* Row 3: Location + Reward */}
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          {isOnlineTask ? (
+                            <span className="inline-flex items-center gap-1 min-w-0 text-[11px] text-slate-600 dark:text-neutral-300 font-medium">
+                              <Globe className="w-3 h-3 text-slate-400 dark:text-neutral-400 shrink-0" />
+                              <span className="truncate">{lang === 'zh' ? '線上進行' : 'Online'}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 min-w-0 text-[11px] text-slate-600 dark:text-neutral-300 font-medium">
+                              <MapPin className="w-3 h-3 text-slate-400 dark:text-neutral-400 shrink-0" />
+                              <span className="truncate">{displayLocation}</span>
+                            </span>
+                          )}
 
-                          <span
-                            className={`font-mono font-extrabold tabular-nums whitespace-nowrap shrink-0 ${
-                              isUrgent
-                                ? 'text-orange-700 dark:text-orange-300'
-                                : 'text-slate-900 dark:text-neutral-50'
-                            }`}
-                          >
-                            {rewardLabel}
+                          <span className="shrink-0">
+                            {post.rewardAmount === 0 ? (
+                              <span className="font-bold text-slate-700 dark:text-neutral-200 bg-white/60 dark:bg-white/[0.1] border border-white/75 dark:border-white/15 px-2 py-0.5 rounded-lg text-[11px] whitespace-nowrap">
+                                {t.free}
+                              </span>
+                            ) : (
+                              <span className="font-mono font-extrabold text-slate-900 dark:text-slate-50 text-xs sm:text-sm tabular-nums whitespace-nowrap">
+                                NT$ {post.rewardAmount}
+                              </span>
+                            )}
                           </span>
                         </div>
                       </div>
