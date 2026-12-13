@@ -101,6 +101,32 @@
   animation: breathingGlow 2.4s ease-in-out infinite;
 }
 
+@keyframes folderDotBreathe {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+.folder-dot-glow {
+  animation: folderDotBreathe 2.6s ease-in-out infinite;
+}
+
+@keyframes folderJiggle {
+  0%, 100% {
+    transform: rotate(-1.1deg);
+  }
+  50% {
+    transform: rotate(1.1deg);
+  }
+}
+.folder-jiggle {
+  animation: folderJiggle 0.28s ease-in-out infinite;
+}
+
 /* Colorless Specular Glass Modal & Toast Elevation (Zero colored/iridescent borders) */
 .iridescent-modal-frame {
   box-shadow:

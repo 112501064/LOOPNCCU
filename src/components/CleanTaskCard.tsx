@@ -20,7 +20,8 @@ import {
 } from '../hooks/useAutoTranslate';
 import { I18N } from '../data/i18n';
 import { LIQUID_GLASS_CARD } from '../utils/glass';
-import { MapPin, Clock, Users, Lock, Bookmark, Globe } from 'lucide-react';
+import { triggerHaptic } from '../utils/haptics';
+import { MapPin, Clock, Users, Lock, Bookmark, Globe, Pin } from 'lucide-react';
 
 interface CleanTaskCardProps {
   post: PostItem;
@@ -99,9 +100,15 @@ export const CleanTaskCard: React.FC<CleanTaskCardProps> = ({
           : ''
       }`}
     >
-      {/* Top Bar: Optional Category / Dorm badges + Status Badge + Bookmark Button */}
+      {/* Top Bar: Optional Pinned / Category / Dorm badges + Status Badge + Bookmark Button */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap text-[11px] min-w-0">
+          {isBookmarked && (
+            <span className="px-2 py-0.5 rounded-lg bg-amber-50/90 dark:bg-amber-500/18 text-amber-700 dark:text-amber-300 border border-amber-300/70 dark:border-amber-400/35 font-bold text-[10px] inline-flex items-center gap-1 shrink-0">
+              <Pin className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
+              <span>{lang === 'zh' ? '已置頂' : 'Pinned'}</span>
+            </span>
+          )}
           {showCategoryBadge && (
             <span
               className={`px-2 py-0.5 rounded-lg font-bold font-mono inline-flex items-center gap-1.5 ${categoryMeta.badgeClass}`}
@@ -152,16 +159,17 @@ export const CleanTaskCard: React.FC<CleanTaskCardProps> = ({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              triggerHaptic('light');
               onToggleBookmark(post.id);
             }}
-            aria-label={isBookmarked ? (lang === 'zh' ? '取消收藏' : 'Remove bookmark') : (lang === 'zh' ? '加入收藏' : 'Bookmark task')}
+            aria-label={isBookmarked ? (lang === 'zh' ? '取消收藏置頂' : 'Unpin task') : (lang === 'zh' ? '收藏並置頂' : 'Bookmark & pin task')}
             className="p-1 -mr-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 active:scale-125 transition-transform duration-150 cursor-pointer shrink-0"
           >
             <Bookmark
               className={`w-4 h-4 transition-colors ${
                 isBookmarked
-                  ? 'fill-[#18191D] text-[#18191D] dark:fill-white dark:text-white'
-                  : 'text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-white'
+                  ? 'fill-[#F59E0B] text-[#F59E0B]'
+                  : 'text-slate-400 dark:text-slate-500 hover:text-amber-500 dark:hover:text-amber-400'
               }`}
             />
           </button>

@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { motion } from 'motion/react';
 import {
   PostItem,
   UserProfile,
@@ -8,6 +10,8 @@ import {
 } from '../types';
 import { CleanTaskCard } from './CleanTaskCard';
 import { CampusMapView } from './CampusMapView';
+import { MiniTaskFolder } from './MiniTaskFolder';
+import { ContextualFeatureTip } from './ContextualFeatureTip';
 import {
   calculateHaversineDistanceMeters,
   localizeLocationName,
@@ -19,7 +23,6 @@ import {
   normalizeToPrimaryCategory,
   PrimaryTaskCategory,
   EIGHT_TASK_CATEGORIES,
-  getCategoryMeta,
 } from '../utils/categories';
 import { getCachedTranslation, isPostExpired } from '../utils/formatters';
 import { getEffectiveMutualDirection } from '../config/appConfig';
@@ -33,11 +36,11 @@ import {
 import { triggerHaptic } from '../utils/haptics';
 import {
   ArrowLeft,
-  CalendarDays,
   Car,
-  ChevronDown,
+  Clock,
   Globe,
   GraduationCap,
+  HelpCircle,
   Layers,
   LayoutGrid,
   RotateCcw,
@@ -76,26 +79,26 @@ type DirectionFilter = 'all' | 'seeking_help' | 'offering_help';
 type FeedDisplayMode = 'grid' | 'timeline';
 
 function getCategoryLineIcon(cat: PrimaryTaskCategory): React.ReactNode {
-  const cls = `w-6 h-6 ${getCategoryMeta(cat).iconColorClass}`;
+  const cls = 'w-[18px] h-[18px] text-[#334155] dark:text-neutral-200';
   switch (cat) {
     case 'leftovers':
-      return <Share2 className={cls} strokeWidth={1.8} />;
+      return <Share2 className={cls} strokeWidth={1.75} />;
     case 'emergency':
-      return <Siren className={cls} strokeWidth={1.8} />;
+      return <Siren className={cls} strokeWidth={1.75} />;
     case 'lost_found':
-      return <SearchCheck className={cls} strokeWidth={1.8} />;
+      return <SearchCheck className={cls} strokeWidth={1.75} />;
     case 'marketplace':
-      return <ShoppingBag className={cls} strokeWidth={1.8} />;
+      return <ShoppingBag className={cls} strokeWidth={1.75} />;
     case 'traffic':
-      return <Car className={cls} strokeWidth={1.8} />;
+      return <Car className={cls} strokeWidth={1.75} />;
     case 'group_buy':
-      return <Users className={cls} strokeWidth={1.8} />;
+      return <Users className={cls} strokeWidth={1.75} />;
     case 'tutor':
-      return <GraduationCap className={cls} strokeWidth={1.8} />;
+      return <GraduationCap className={cls} strokeWidth={1.75} />;
     case 'online_survey':
-      return <Globe className={cls} strokeWidth={1.8} />;
+      return <Globe className={cls} strokeWidth={1.75} />;
     case 'other':
-      return <Layers className={cls} strokeWidth={1.8} />;
+      return <Layers className={cls} strokeWidth={1.75} />;
   }
 }
 
@@ -117,6 +120,62 @@ export const FeedView: React.FC<FeedViewProps> = ({
   const t = I18N[lang];
 
   const seenStorageKey = `nccu_loop_seen_tasks_${currentUser.id}`;
+  const folderOrderStorageKey = `loop_nccu_folder_order_${currentUser.id}`;
+  const pinnedStorageKey = `loop_nccu_pinned_tasks_${currentUser.id}`;
+  const lobbyGuideSeenKey = `loop_nccu_guide_lobby_folders_seen_${currentUser.id}`;
+  const categoryGuideSeenKey = `loop_nccu_guide_category_list_seen_${currentUser.id}`;
+
+  const [lobbyGuideSeen, setLobbyGuideSeen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(lobbyGuideSeenKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [categoryGuideSeen, setCategoryGuideSeen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(categoryGuideSeenKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [manualGuideKey, setManualGuideKey] = useState<'lobbyFolders' | 'categoryList' | null>(null);
+
+  useEffect(() => {
+    try {
+      setLobbyGuideSeen(window.localStorage.getItem(lobbyGuideSeenKey) === 'true');
+    } catch {
+      setLobbyGuideSeen(false);
+    }
+  }, [lobbyGuideSeenKey]);
+
+  useEffect(() => {
+    try {
+      setCategoryGuideSeen(window.localStorage.getItem(categoryGuideSeenKey) === 'true');
+    } catch {
+      setCategoryGuideSeen(false);
+    }
+  }, [categoryGuideSeenKey]);
+
+  const handleDismissGuideTip = (key: string) => {
+    setManualGuideKey(null);
+    if (key === 'lobbyFolders') {
+      setLobbyGuideSeen(true);
+      try {
+        window.localStorage.setItem(lobbyGuideSeenKey, 'true');
+      } catch {
+        // Ignore storage errors
+      }
+    } else if (key === 'categoryList') {
+      setCategoryGuideSeen(true);
+      try {
+        window.localStorage.setItem(categoryGuideSeenKey, 'true');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
+
   const [seenTaskIds, setSeenTaskIds] = useState<string[]>(() => {
     try {
       const raw = window.localStorage.getItem(seenStorageKey);
@@ -125,6 +184,317 @@ export const FeedView: React.FC<FeedViewProps> = ({
       return [];
     }
   });
+
+  // User-customizable task folder order (persisted per UID in localStorage)
+  const [folderOrder, setFolderOrder] = useState<PrimaryTaskCategory[]>(() => {
+    const defaultOrder = EIGHT_TASK_CATEGORIES.map((c) => c.id);
+    try {
+      const raw = window.localStorage.getItem(folderOrderStorageKey);
+      if (!raw) return defaultOrder;
+      const parsed = JSON.parse(raw) as string[];
+      if (!Array.isArray(parsed)) return defaultOrder;
+      const validIds = new Set<string>(defaultOrder);
+      const filtered = parsed.filter((id): id is PrimaryTaskCategory => validIds.has(id));
+      const missing = defaultOrder.filter((id) => !filtered.includes(id));
+      return [...filtered, ...missing];
+    } catch {
+      return defaultOrder;
+    }
+  });
+
+  useEffect(() => {
+    const defaultOrder = EIGHT_TASK_CATEGORIES.map((c) => c.id);
+    try {
+      const raw = window.localStorage.getItem(folderOrderStorageKey);
+      if (!raw) {
+        setFolderOrder(defaultOrder);
+        return;
+      }
+      const parsed = JSON.parse(raw) as string[];
+      if (!Array.isArray(parsed)) {
+        setFolderOrder(defaultOrder);
+        return;
+      }
+      const validIds = new Set<string>(defaultOrder);
+      const filtered = parsed.filter((id): id is PrimaryTaskCategory => validIds.has(id));
+      const missing = defaultOrder.filter((id) => !filtered.includes(id));
+      setFolderOrder([...filtered, ...missing]);
+    } catch {
+      setFolderOrder(defaultOrder);
+    }
+  }, [folderOrderStorageKey]);
+
+  const orderedCategories = useMemo(() => {
+    const map = new Map(EIGHT_TASK_CATEGORIES.map((c) => [c.id, c]));
+    return folderOrder
+      .map((id) => map.get(id))
+      .filter((c): c is (typeof EIGHT_TASK_CATEGORIES)[number] => Boolean(c));
+  }, [folderOrder]);
+
+  // iOS home-screen follow-finger floating drag-and-drop state
+  const [isEditingOrder, setIsEditingOrder] = useState<boolean>(false);
+  const [draggingFolderId, setDraggingFolderId] = useState<PrimaryTaskCategory | null>(null);
+  const [dragCloneRect, setDragCloneRect] = useState<{
+    id: PrimaryTaskCategory;
+    width: number;
+    height: number;
+    initialLeft: number;
+    initialTop: number;
+  } | null>(null);
+  const [isSnappingClone, setIsSnappingClone] = useState<boolean>(false);
+
+  const longPressTimerRef = useRef<number | null>(null);
+  const snapTimerRef = useRef<number | null>(null);
+  const pressStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const dragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const activeDragIdRef = useRef<PrimaryTaskCategory | null>(null);
+  const cloneElRef = useRef<HTMLDivElement | null>(null);
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
+  const lastSwapAtRef = useRef<number>(0);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearLongPressTimer();
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+      }
+    };
+  }, []);
+
+  const persistFolderOrder = (nextOrder: PrimaryTaskCategory[]) => {
+    try {
+      window.localStorage.setItem(folderOrderStorageKey, JSON.stringify(nextOrder));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const applyCloneTransform = (left: number, top: number, scale: number, animate = false) => {
+    const el = cloneElRef.current;
+    if (!el) return;
+    el.style.transition = animate
+      ? 'transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease'
+      : 'none';
+    el.style.transform = `translate3d(${left}px, ${top}px, 0) scale(${scale})`;
+  };
+
+  const startActiveDrag = (
+    catId: PrimaryTaskCategory,
+    slotEl: HTMLElement,
+    clientX: number,
+    clientY: number
+  ) => {
+    const rect = slotEl.getBoundingClientRect();
+    dragOffsetRef.current = {
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+    };
+    activeDragIdRef.current = catId;
+    setIsSnappingClone(false);
+    setDragCloneRect({
+      id: catId,
+      width: rect.width,
+      height: rect.height,
+      initialLeft: rect.left,
+      initialTop: rect.top,
+    });
+    setDraggingFolderId(catId);
+    suppressNextClickRef.current = true;
+  };
+
+  const handleFolderPointerDown = (
+    catId: PrimaryTaskCategory,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (snapTimerRef.current !== null) return;
+
+    const slotEl = (e.currentTarget.closest('[data-folder-slot-id]') as HTMLElement) || e.currentTarget;
+    pressStartPosRef.current = { x: e.clientX, y: e.clientY };
+
+    if (isEditingOrder) {
+      e.preventDefault();
+      startActiveDrag(catId, slotEl, e.clientX, e.clientY);
+      return;
+    }
+
+    clearLongPressTimer();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      triggerHaptic('success');
+      setIsEditingOrder(true);
+      startActiveDrag(catId, slotEl, startX, startY);
+    }, 450);
+  };
+
+  const handleFolderPointerMovePreDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (longPressTimerRef.current !== null && pressStartPosRef.current) {
+      const dx = Math.abs(e.clientX - pressStartPosRef.current.x);
+      const dy = Math.abs(e.clientY - pressStartPosRef.current.y);
+      if (dx > 10 || dy > 10) {
+        clearLongPressTimer();
+      }
+    }
+  };
+
+  const handleFolderPointerCancelPreDrag = () => {
+    if (!activeDragIdRef.current) {
+      clearLongPressTimer();
+      pressStartPosRef.current = null;
+    }
+  };
+
+  // Global 60fps follow-finger drag & snap-to-slot listeners
+  useEffect(() => {
+    if (!draggingFolderId) return;
+
+    const handleWindowMove = (e: PointerEvent) => {
+      const draggedId = activeDragIdRef.current;
+      if (!draggedId) return;
+
+      const left = e.clientX - dragOffsetRef.current.x;
+      const top = e.clientY - dragOffsetRef.current.y;
+      applyCloneTransform(left, top, 1.08, false);
+
+      // Throttle swap checks slightly to let layout animations settle smoothly
+      const now = performance.now();
+      if (now - lastSwapAtRef.current < 110) return;
+
+      const container = gridContainerRef.current;
+      if (!container) return;
+
+      const slotEls = Array.from(
+        container.querySelectorAll<HTMLElement>('[data-folder-slot-id]')
+      );
+
+      let hoveredTargetId: PrimaryTaskCategory | null = null;
+      for (const el of slotEls) {
+        const id = el.dataset.folderSlotId;
+        if (!id || id === 'all' || id === draggedId) continue;
+        const r = el.getBoundingClientRect();
+        if (
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom
+        ) {
+          hoveredTargetId = id as PrimaryTaskCategory;
+          break;
+        }
+      }
+
+      if (!hoveredTargetId) return;
+      lastSwapAtRef.current = now;
+
+      setFolderOrder((prev) => {
+        const fromIdx = prev.indexOf(draggedId);
+        const toIdx = prev.indexOf(hoveredTargetId!);
+        if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev;
+        const next = [...prev];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        triggerHaptic('tick');
+        persistFolderOrder(next);
+        return next;
+      });
+    };
+
+    const handleWindowTouchMove = (e: TouchEvent) => {
+      if (activeDragIdRef.current) {
+        e.preventDefault();
+      }
+    };
+
+    const handleWindowUp = () => {
+      const draggedId = activeDragIdRef.current;
+      clearLongPressTimer();
+      pressStartPosRef.current = null;
+      if (!draggedId) return;
+
+      activeDragIdRef.current = null;
+      setIsSnappingClone(true);
+
+      const targetSlot = gridContainerRef.current?.querySelector<HTMLElement>(
+        `[data-folder-slot-id="${draggedId}"]`
+      );
+      if (targetSlot) {
+        const targetRect = targetSlot.getBoundingClientRect();
+        applyCloneTransform(targetRect.left, targetRect.top, 1, true);
+      }
+
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+      }
+      snapTimerRef.current = window.setTimeout(() => {
+        snapTimerRef.current = null;
+        setDraggingFolderId(null);
+        setDragCloneRect(null);
+        setIsSnappingClone(false);
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 40);
+      }, 180);
+    };
+
+    window.addEventListener('pointermove', handleWindowMove, { passive: true });
+    window.addEventListener('touchmove', handleWindowTouchMove, { passive: false });
+    window.addEventListener('pointerup', handleWindowUp);
+    window.addEventListener('pointercancel', handleWindowUp);
+
+    return () => {
+      window.removeEventListener('pointermove', handleWindowMove);
+      window.removeEventListener('touchmove', handleWindowTouchMove);
+      window.removeEventListener('pointerup', handleWindowUp);
+      window.removeEventListener('pointercancel', handleWindowUp);
+    };
+  }, [draggingFolderId, folderOrderStorageKey]);
+
+  // Bookmark & auto pin-to-top persistence (scoped per UID in localStorage)
+  const [localPinnedIds, setLocalPinnedIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(pinnedStorageKey);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(pinnedStorageKey);
+      setLocalPinnedIds(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      setLocalPinnedIds([]);
+    }
+  }, [pinnedStorageKey]);
+
+  const effectivePinnedIds = useMemo(() => {
+    return Array.from(new Set([...localPinnedIds, ...bookmarkedTaskIds]));
+  }, [localPinnedIds, bookmarkedTaskIds]);
+
+  const handleTogglePinBookmark = (postId: string) => {
+    setLocalPinnedIds((prev) => {
+      const exists = prev.includes(postId);
+      const next = exists ? prev.filter((id) => id !== postId) : [postId, ...prev];
+      try {
+        window.localStorage.setItem(pinnedStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+    onToggleBookmark?.(postId);
+  };
 
   const [selectedCategory, setSelectedCategory] = useState<CategoryViewSelection>('menu');
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>('all');
@@ -292,7 +662,20 @@ export const FeedView: React.FC<FeedViewProps> = ({
       };
     });
 
+    const pinnedOrderMap = new Map<string, number>();
+    effectivePinnedIds.forEach((id, idx) => pinnedOrderMap.set(id, idx));
+
     mapped.sort((a, b) => {
+      const aPinIdx = pinnedOrderMap.get(a.id);
+      const bPinIdx = pinnedOrderMap.get(b.id);
+      const aIsPinned = aPinIdx !== undefined;
+      const bIsPinned = bPinIdx !== undefined;
+      if (aIsPinned !== bIsPinned) {
+        return aIsPinned ? -1 : 1;
+      }
+      if (aIsPinned && bIsPinned && aPinIdx !== bPinIdx) {
+        return aPinIdx - bPinIdx;
+      }
       if (a.statusPriority !== b.statusPriority) {
         return a.statusPriority - b.statusPriority;
       }
@@ -312,6 +695,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
     nowMs,
     currentUser.currentCoordinates,
     sortBy,
+    effectivePinnedIds,
   ]);
 
   const timelineGroups = useMemo(() => {
@@ -389,99 +773,167 @@ export const FeedView: React.FC<FeedViewProps> = ({
     );
   }
 
-  // Tier 1: Full-Viewport Compact Category Grid (All Tasks + 8 Categories)
+  // Tier 1: iOS Liquid Glass Mini Task Folders Grid (All Tasks + User-Ordered Categories)
   if (selectedCategory === 'menu') {
+    const activeCloneCat =
+      dragCloneRect !== null
+        ? orderedCategories.find((c) => c.id === dragCloneRect.id) ?? null
+        : null;
+
     return (
-      <div className="space-y-2.5 pb-24">
-        {/* Top Full-Width "全部動態" Card */}
-        <button
-          type="button"
-          onClick={() => handleOpenCategory('all')}
-          className={`relative w-full overflow-hidden hover:border-slate-900/20 dark:hover:border-white/30 active:scale-[0.99] rounded-2xl px-4 py-3.5 text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${LIQUID_GLASS_CARD}`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 bg-white/70 dark:bg-white/[0.08] border border-white/80 dark:border-white/15">
-              <LayoutGrid className="w-5 h-5 text-slate-700 dark:text-neutral-200" strokeWidth={1.8} />
-            </div>
-            <div className="text-sm font-bold text-slate-900 dark:text-neutral-50 truncate">
-              {lang === 'zh' ? '全部動態' : 'All Tasks'}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0 px-1">
-            {categoryStats.totalUnread > 0 && (
-              <span
-                className="w-1.5 h-1.5 rounded-full bg-[#18191D] dark:bg-white shrink-0"
-                aria-hidden="true"
-              />
-            )}
-            <span className="text-xs font-medium text-slate-400 dark:text-neutral-500 tabular-nums">
-              {visibleOpenPosts.length}
+      <div className="space-y-3 pb-24 pt-1">
+        {isEditingOrder ? (
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-medium text-slate-500 dark:text-neutral-400">
+              {lang === 'zh' ? '拖曳資料夾調整順序' : 'Drag folders to reorder'}
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setIsEditingOrder(false);
+                setDraggingFolderId(null);
+                setDragCloneRect(null);
+              }}
+              className="min-h-[34px] px-4 rounded-full text-xs font-bold bg-white/80 dark:bg-white/15 backdrop-blur-md border border-white/95 dark:border-white/25 text-slate-900 dark:text-white shadow-[0_6px_18px_rgba(15,23,42,0.08)] cursor-pointer active:scale-95 transition-transform"
+            >
+              {lang === 'zh' ? '完成排序' : 'Done'}
+            </button>
           </div>
-        </button>
+        ) : (
+          <div className="flex items-center justify-end px-1 -mb-1">
+            <button
+              type="button"
+              aria-label={lang === 'zh' ? '任務大廳功能說明' : 'Explore Tasks guide'}
+              onClick={() => {
+                triggerHaptic('light');
+                setManualGuideKey('lobbyFolders');
+              }}
+              className="w-8 h-8 rounded-full bg-white/60 dark:bg-white/[0.06] backdrop-blur-md border border-white/80 dark:border-white/12 text-slate-500 dark:text-neutral-400 hover:text-slate-800 dark:hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
-        {/* True Circular Macaron Liquid Glass Bubbles (2 cols mobile, 4 cols sm+) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 px-1 pt-1">
-          {EIGHT_TASK_CATEGORIES.map((cat) => {
+        <div
+          ref={gridContainerRef}
+          className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5 px-1 ${
+            draggingFolderId ? 'touch-none select-none' : ''
+          }`}
+        >
+          <div data-folder-slot-id="all">
+            <MiniTaskFolder
+              id="all"
+              label={lang === 'zh' ? '全部任務' : 'All Tasks'}
+              count={visibleOpenPosts.length}
+              isSelected={false}
+              categoryColor="#94A3B8"
+              icon={
+                <LayoutGrid
+                  className="w-[18px] h-[18px] text-[#334155] dark:text-neutral-200"
+                  strokeWidth={1.75}
+                />
+              }
+              hasUnread={categoryStats.totalUnread > 0}
+              lang={lang}
+              onClick={() => {
+                if (isEditingOrder) return;
+                handleOpenCategory('all');
+              }}
+            />
+          </div>
+
+          {orderedCategories.map((cat, idx) => {
             const totalCount = categoryStats.total[cat.id];
             const unreadCount = categoryStats.unread[cat.id];
-            const isEmergency = cat.id === 'emergency';
+            const isSlotDragging = draggingFolderId === cat.id;
 
             return (
-              <div
+              <motion.div
                 key={cat.id}
-                className="relative w-full max-w-[144px] mx-auto aspect-square"
+                layout
+                transition={{
+                  duration: 0.22,
+                  ease: [0.2, 0.8, 0.2, 1],
+                }}
+                data-folder-slot-id={cat.id}
               >
-                <button
-                  type="button"
-                  onClick={() => handleOpenCategory(cat.id)}
-                  className={`relative w-full h-full rounded-full overflow-hidden active:scale-[0.95] transition-all cursor-pointer flex flex-col items-center justify-center gap-2 p-3 text-center ${LIQUID_GLASS_CARD} ${
-                    isEmergency
-                      ? 'hover:border-rose-300/80 dark:hover:border-rose-400/40'
-                      : 'hover:border-slate-900/20 dark:hover:border-white/30'
-                  }`}
-                >
-                  {/* Soft Radial Macaron Halo */}
-                  <span
+                {isSlotDragging ? (
+                  <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 rounded-full opacity-50 dark:opacity-26"
-                    style={{
-                      background: `radial-gradient(circle at 35% 30%, ${cat.macaronGlowColor} 0%, transparent 72%)`,
+                    className="w-full h-[106px] sm:h-[112px] rounded-[18px] border-2 border-dashed border-slate-300/85 dark:border-white/25 bg-slate-100/45 dark:bg-white/[0.04] backdrop-blur-sm transition-colors"
+                  />
+                ) : (
+                  <MiniTaskFolder
+                    id={cat.id}
+                    label={lang === 'zh' ? cat.labelZh : cat.labelEn}
+                    count={totalCount}
+                    isSelected={false}
+                    categoryColor={cat.macaronDotColor}
+                    icon={getCategoryLineIcon(cat.id)}
+                    hasUnread={unreadCount > 0}
+                    isEditing={isEditingOrder}
+                    isDragging={false}
+                    jiggleIndex={idx}
+                    lang={lang}
+                    onPointerDown={(e) => handleFolderPointerDown(cat.id, e)}
+                    onPointerMove={handleFolderPointerMovePreDrag}
+                    onPointerUp={handleFolderPointerCancelPreDrag}
+                    onPointerCancel={handleFolderPointerCancelPreDrag}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onClick={() => {
+                      if (isEditingOrder || suppressNextClickRef.current) return;
+                      handleOpenCategory(cat.id);
                     }}
                   />
-
-                  <div
-                    className={`relative z-10 w-11 h-11 rounded-full border backdrop-blur-md flex items-center justify-center shrink-0 ${cat.iconHolderClass}`}
-                  >
-                    {getCategoryLineIcon(cat.id)}
-                  </div>
-
-                  <span className="relative z-10 text-xs font-bold text-slate-900 dark:text-neutral-50 leading-tight truncate max-w-[110px]">
-                    {lang === 'zh' ? cat.labelZh : cat.labelEn}
-                  </span>
-                </button>
-
-                {/* Floating Matching-Color Translucent Mini Circular Badge */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1 right-1 z-20 min-w-[28px] h-7 px-1.5 rounded-full backdrop-blur-xl border border-white/85 dark:border-white/25 shadow-sm flex items-center justify-center gap-1"
-                  style={{
-                    backgroundColor: cat.macaronGlowColor,
-                    boxShadow: `0 4px 12px ${cat.macaronGlowColor}`,
-                  }}
-                >
-                  {unreadCount > 0 && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#18191D] shrink-0" />
-                  )}
-                  <span className="text-[11px] font-mono font-extrabold text-slate-900 dark:text-slate-950 tabular-nums leading-none">
-                    {totalCount}
-                  </span>
-                </div>
-              </div>
+                )}
+              </motion.div>
             );
           })}
         </div>
+
+        {/* 1:1 Follow-Finger Floating Drag Clone Portal */}
+        {dragCloneRect &&
+          activeCloneCat &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={cloneElRef}
+              aria-hidden="true"
+              style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                width: `${dragCloneRect.width}px`,
+                height: `${dragCloneRect.height}px`,
+                transform: `translate3d(${dragCloneRect.initialLeft}px, ${dragCloneRect.initialTop}px, 0) scale(${isSnappingClone ? 1 : 1.08})`,
+                transformOrigin: 'top left',
+                zIndex: 9999,
+                pointerEvents: 'none',
+                willChange: 'transform',
+              }}
+            >
+              <MiniTaskFolder
+                id={`${activeCloneCat.id}-clone`}
+                label={lang === 'zh' ? activeCloneCat.labelZh : activeCloneCat.labelEn}
+                count={categoryStats.total[activeCloneCat.id]}
+                isSelected={true}
+                categoryColor={activeCloneCat.macaronDotColor}
+                icon={getCategoryLineIcon(activeCloneCat.id)}
+                isDragging={true}
+                lang={lang}
+                onClick={() => undefined}
+              />
+            </div>,
+            document.body
+          )}
+
+        <ContextualFeatureTip
+          tipKey={manualGuideKey === 'lobbyFolders' || !lobbyGuideSeen ? 'lobbyFolders' : null}
+          lang={lang}
+          onDismiss={handleDismissGuideTip}
+        />
       </div>
     );
   }
@@ -511,33 +963,83 @@ export const FeedView: React.FC<FeedViewProps> = ({
           <ArrowLeft className="w-4 h-4" />
         </button>
 
-        <div className="relative flex-1 min-w-0">
-          <select
-            aria-label={lang === 'zh' ? '切換任務分類' : 'Switch task category'}
-            value={selectedCategory}
-            onChange={(e) => handleOpenCategory(e.target.value as 'all' | PrimaryTaskCategory)}
-            className="w-full min-h-[40px] appearance-none bg-white/55 dark:bg-white/[0.08] backdrop-blur-xl border border-white/75 dark:border-white/15 hover:border-slate-900/20 dark:hover:border-white/25 rounded-full pl-4 pr-8 py-2 text-xs font-bold text-slate-900 dark:text-neutral-50 focus:outline-none cursor-pointer shadow-2xs"
+        {/* Compact Horizontally Scrollable Liquid Glass Category Pills */}
+        <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto py-1 px-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <button
+            type="button"
+            onClick={() => handleOpenCategory('all')}
+            className={`min-h-[36px] px-3 rounded-full text-xs font-bold border backdrop-blur-md inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-all cursor-pointer active:scale-[0.96] ${
+              selectedCategory === 'all'
+                ? 'bg-slate-200/70 dark:bg-white/18 border-white/95 dark:border-white/30 text-slate-900 dark:text-white shadow-[0_4px_14px_rgba(148,163,184,0.28)]'
+                : 'bg-white/65 dark:bg-white/[0.06] border-white/80 dark:border-white/12 text-slate-600 dark:text-neutral-300 hover:bg-white/85 dark:hover:bg-white/[0.12]'
+            }`}
           >
-            <option value="all" className="dark:bg-[#18191D]">
-              {lang === 'zh' ? `全部動態 · ${visibleOpenPosts.length}` : `All Tasks · ${visibleOpenPosts.length}`}
-            </option>
-            {EIGHT_TASK_CATEGORIES.map((cat) => (
-              <option key={cat.id} value={cat.id} className="dark:bg-[#18191D]">
-                {lang === 'zh'
-                  ? `${cat.labelZh} · ${categoryStats.total[cat.id]}`
-                  : `${cat.labelEn} · ${categoryStats.total[cat.id]}`}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-neutral-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <span>{lang === 'zh' ? '全部' : 'All'}</span>
+            <span className="text-[10px] font-mono tabular-nums opacity-70">
+              {visibleOpenPosts.length}
+            </span>
+          </button>
+
+          {orderedCategories.map((cat) => {
+            const isSelected = selectedCategory === cat.id;
+            const totalCount = categoryStats.total[cat.id];
+            const softBg = `color-mix(in srgb, ${cat.macaronDotColor} 22%, rgba(255,255,255,0.88))`;
+            const softBorder = `color-mix(in srgb, ${cat.macaronDotColor} 52%, rgba(255,255,255,0.9))`;
+            const softShadow = `color-mix(in srgb, ${cat.macaronDotColor} 30%, transparent)`;
+
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => handleOpenCategory(cat.id)}
+                className={`min-h-[36px] px-3 rounded-full text-xs font-bold border backdrop-blur-md inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-all cursor-pointer active:scale-[0.96] ${
+                  isSelected
+                    ? 'text-slate-900 dark:text-slate-950'
+                    : 'bg-white/65 dark:bg-white/[0.06] border-white/80 dark:border-white/12 text-slate-600 dark:text-neutral-300 hover:bg-white/85 dark:hover:bg-white/[0.12]'
+                }`}
+                style={
+                  isSelected
+                    ? {
+                        backgroundColor: softBg,
+                        borderColor: softBorder,
+                        boxShadow: `0 4px 14px ${softShadow}`,
+                      }
+                    : undefined
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: `color-mix(in srgb, ${cat.macaronDotColor} 78%, #FFFFFF)`,
+                  }}
+                />
+                <span>{lang === 'zh' ? cat.labelZh : cat.labelEn}</span>
+                <span className="text-[10px] font-mono tabular-nums opacity-70">
+                  {totalCount}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Chronological Sticky Date Rail vs Grid View Toggle */}
+        {/* View Toggle (Always shows TARGET view icon/label) */}
         <button
           type="button"
-          onClick={() => setDisplayMode((prev) => (prev === 'grid' ? 'timeline' : 'grid'))}
-          title={lang === 'zh' ? '切換卡片／時間軸檢視' : 'Toggle Grid / Timeline'}
-          className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+          onClick={() => {
+            triggerHaptic('light');
+            setDisplayMode((prev) => (prev === 'grid' ? 'timeline' : 'grid'));
+          }}
+          title={
+            displayMode === 'timeline'
+              ? lang === 'zh'
+                ? '切換回卡片檢視'
+                : 'Switch to Grid View'
+              : lang === 'zh'
+                ? '切換為時間軸動態列表'
+                : 'Switch to Timeline View'
+          }
+          className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.96] ${
             displayMode === 'timeline'
               ? `${HIGH_CONTRAST_BUTTON} border-transparent`
               : 'bg-white/50 dark:bg-white/[0.06] backdrop-blur-xl border-white/75 dark:border-white/12 text-slate-700 dark:text-neutral-200 hover:bg-white/75 dark:hover:bg-white/[0.12]'
@@ -545,13 +1047,13 @@ export const FeedView: React.FC<FeedViewProps> = ({
         >
           {displayMode === 'timeline' ? (
             <>
-              <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">{lang === 'zh' ? '時間軸' : 'Timeline'}</span>
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{lang === 'zh' ? '卡片' : 'Grid'}</span>
             </>
           ) : (
             <>
-              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">{lang === 'zh' ? '卡片' : 'Grid'}</span>
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{lang === 'zh' ? '時間軸' : 'Timeline'}</span>
             </>
           )}
         </button>
@@ -566,6 +1068,19 @@ export const FeedView: React.FC<FeedViewProps> = ({
             {sortBy === 'latest' ? t.pillLatest : t.pillClosest}
           </button>
         )}
+
+        {/* Guide Help Button */}
+        <button
+          type="button"
+          aria-label={lang === 'zh' ? '瀏覽與篩選功能說明' : 'Browse & Sort guide'}
+          onClick={() => {
+            triggerHaptic('light');
+            setManualGuideKey('categoryList');
+          }}
+          className="w-9 h-9 rounded-full bg-white/55 dark:bg-white/[0.06] backdrop-blur-md border border-white/75 dark:border-white/12 text-slate-500 dark:text-neutral-400 hover:text-slate-800 dark:hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 active:scale-95"
+        >
+          <HelpCircle className="w-4 h-4" />
+        </button>
       </div>
 
       {/* Keyword Search Input */}
@@ -686,8 +1201,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
                     nowMs={nowMs}
                     isPausedByReview={Boolean(underReviewTaskIds?.has(post.id))}
                     showCategoryBadge={selectedCategory === 'all'}
-                    isBookmarked={bookmarkedTaskIds.includes(post.id)}
-                    onToggleBookmark={onToggleBookmark}
+                    isBookmarked={effectivePinnedIds.includes(post.id)}
+                    onToggleBookmark={handleTogglePinBookmark}
                     onClick={() => onSelectPost(post)}
                     lang={lang}
                   />
@@ -706,14 +1221,20 @@ export const FeedView: React.FC<FeedViewProps> = ({
               nowMs={nowMs}
               isPausedByReview={Boolean(underReviewTaskIds?.has(post.id))}
               showCategoryBadge={selectedCategory === 'all'}
-              isBookmarked={bookmarkedTaskIds.includes(post.id)}
-              onToggleBookmark={onToggleBookmark}
+              isBookmarked={effectivePinnedIds.includes(post.id)}
+              onToggleBookmark={handleTogglePinBookmark}
               onClick={() => onSelectPost(post)}
               lang={lang}
             />
           ))}
         </div>
       )}
+
+      <ContextualFeatureTip
+        tipKey={manualGuideKey === 'categoryList' || !categoryGuideSeen ? 'categoryList' : null}
+        lang={lang}
+        onDismiss={handleDismissGuideTip}
+      />
     </div>
   );
 };

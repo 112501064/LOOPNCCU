@@ -15,6 +15,11 @@ import {
   User,
   Star,
   ClipboardList,
+  Folder,
+  Hand,
+  ArrowUpDown,
+  Clock,
+  Bookmark,
 } from 'lucide-react';
 import { Language, TipKey } from '../types';
 import {
@@ -25,6 +30,7 @@ import {
   SPRING_PHYSICS,
   TACTILE_SPRING,
 } from '../utils/glass';
+import { triggerHaptic } from '../utils/haptics';
 
 interface ContextualFeatureTipProps {
   tipKey: TipKey | null;
@@ -142,6 +148,47 @@ const TIP_CONTENT: Record<TipKey, TipCopy> = {
     ],
     containerPositionClass: 'items-start justify-center pt-44 sm:pt-48 px-4',
   },
+  lobbyFolders: {
+    TitleIcon: Folder,
+    titleZh: '探索任務大廳',
+    titleEn: 'Explore Tasks',
+    bullets: [
+      {
+        Icon: Folder,
+        zh: '點選分類資料夾：點擊任一任務類型資料夾，快速篩選感興趣的校園互助需求。',
+        en: 'Tap any category folder to browse matching campus tasks',
+      },
+      {
+        Icon: Hand,
+        zh: '長按拖曳自訂順序：長按任一資料夾並拖曳移動，將最常用的任務類型排到最前面。',
+        en: 'Long-press and drag folders to reorder your favorite categories',
+      },
+    ],
+    containerPositionClass: 'items-center justify-center px-4',
+  },
+  categoryList: {
+    TitleIcon: ArrowUpDown,
+    titleZh: '瀏覽與篩選任務',
+    titleEn: 'Browse & Sort Tasks',
+    bullets: [
+      {
+        Icon: ArrowUpDown,
+        zh: '一般列表排序：在一般列表模式下，可自由切換「最新發佈」或「由近到遠」排序任務。',
+        en: 'Switch between Newest or Nearest sorting in standard list view',
+      },
+      {
+        Icon: Clock,
+        zh: '切換時間軸動態模式：點擊右上角視圖切換按鈕，可切換至「時間軸模式」掌握任務發佈時序（在時間軸模式下可再點回列表模式）。',
+        en: 'Tap the top-right toggle to switch between Standard List and Timeline view',
+      },
+      {
+        Icon: Bookmark,
+        zh: '收藏任務自動置頂：點擊任務卡片右上角書籤圖標，即可收藏並將該任務自動置頂於列表最上方。',
+        en: 'Tap the bookmark icon on any card to pin favorite tasks to the top',
+      },
+    ],
+    containerPositionClass: 'items-center justify-center px-4',
+  },
 };
 
 export const ContextualFeatureTip: React.FC<ContextualFeatureTipProps> = ({
@@ -162,7 +209,7 @@ export const ContextualFeatureTip: React.FC<ContextualFeatureTipProps> = ({
 
   const copy = tipKey ? TIP_CONTENT[tipKey] : null;
   const title = copy ? (lang === 'zh' ? copy.titleZh : copy.titleEn) : '';
-  const buttonLabel = lang === 'zh' ? '知道了' : 'Got it';
+  const buttonLabel = lang === 'zh' ? '我知道了' : 'Got it';
   const TitleIcon = copy?.TitleIcon;
 
   return (
@@ -221,7 +268,10 @@ export const ContextualFeatureTip: React.FC<ContextualFeatureTipProps> = ({
               type="button"
               whileTap={{ scale: 0.96 }}
               transition={TACTILE_SPRING}
-              onClick={() => onDismiss(tipKey)}
+              onClick={() => {
+                triggerHaptic('light');
+                onDismiss(tipKey);
+              }}
               className={`w-full min-h-[44px] py-2.5 px-4 rounded-full text-sm font-semibold transition-colors cursor-pointer ${HIGH_CONTRAST_BUTTON}`}
             >
               {buttonLabel}

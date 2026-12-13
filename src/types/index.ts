@@ -76,7 +76,7 @@ export type TimeOption =
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
-export type TipKey = 'map' | 'post' | 'chatRoom' | 'profile';
+export type TipKey = 'map' | 'post' | 'chatRoom' | 'profile' | 'lobbyFolders' | 'categoryList';
 
 export interface SeenTipsMap {
   map: boolean;
