@@ -37,6 +37,7 @@ import {
 import { triggerHaptic } from '../utils/haptics';
 import {
   ArrowLeft,
+  Bookmark,
   Car,
   Clock,
   Globe,
@@ -44,6 +45,8 @@ import {
   HelpCircle,
   Layers,
   LayoutGrid,
+  MapPin,
+  Pin,
   RotateCcw,
   Search,
   SearchCheck,
@@ -711,6 +714,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
       post: (typeof postsWithDistance)[number];
       sortTs: number;
       timeText: string;
+      isUrgent: boolean;
+      urgentText: string;
     };
 
     type TimelineGroup = {
@@ -746,6 +751,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
           post,
           sortTs: Number.MAX_SAFE_INTEGER,
           timeText: lang === 'zh' ? '隨時' : 'Any',
+          isUrgent: false,
+          urgentText: '',
         });
         return;
       }
@@ -759,6 +766,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
       const key = `${y}-${m}-${day}`;
       const isToday = dayStart === todayStart;
       const isTomorrow = dayStart === tomorrowStart;
+      const weekdayLabel =
+        lang === 'zh' ? weekdayNamesZh[d.getDay()] : weekdayNamesEn[d.getDay()];
 
       if (!groupMap.has(key)) {
         const eyebrowLabel = isToday
@@ -769,9 +778,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
             ? lang === 'zh'
               ? '明天'
               : 'TMR'
-            : lang === 'zh'
-              ? `${mNum}月`
-              : d.toLocaleString('en-US', { month: 'short' }).toUpperCase();
+            : weekdayLabel;
 
         groupMap.set(key, {
           dateKey: key,
@@ -782,11 +789,21 @@ export const FeedView: React.FC<FeedViewProps> = ({
           eyebrowLabel,
           dayNum: String(d.getDate()),
           weekdayLabel:
-            lang === 'zh' ? weekdayNamesZh[d.getDay()] : weekdayNamesEn[d.getDay()],
+            isToday || isTomorrow
+              ? weekdayLabel
+              : `${mNum}/${d.getDate()}`,
           shortDateText: `${mNum}/${d.getDate()}`,
           items: [],
         });
       }
+
+      const minsLeft = hasDeadline ? Math.ceil((targetTs - nowMs) / 60000) : Infinity;
+      const isUrgent = hasDeadline && minsLeft > 0 && minsLeft <= 120;
+      const urgentText = isUrgent
+        ? lang === 'zh'
+          ? `剩 ${minsLeft} 分鐘`
+          : `${minsLeft}m left`
+        : '';
 
       groupMap.get(key)!.items.push({
         post,
@@ -796,6 +813,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
             ? `${formatClock(targetTs)} 截止`
             : `Due ${formatClock(targetTs)}`
           : formatClock(targetTs),
+        isUrgent,
+        urgentText,
       });
     });
 
@@ -1268,11 +1287,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
           {timelineGroups.map((group) => (
             <section
               key={group.dateKey}
-              className="flex items-start gap-2.5 sm:gap-3.5"
+              className="flex items-start gap-2.5 sm:gap-3"
               aria-label={group.isAnytime ? group.shortDateText : `${group.eyebrowLabel} ${group.shortDateText}`}
             >
-              {/* Left Sticky Date Rail (iOS Calendar Push-Out Physics) */}
-              <div className="sticky top-[64px] z-10 w-14 sm:w-16 self-start shrink-0 flex flex-col items-center pt-1 pb-2 text-center select-none">
+              {/* Left Sticky Date Rail (58px, iOS Calendar Push-Out Physics) */}
+              <div className="sticky top-[64px] z-10 w-[58px] self-start shrink-0 flex flex-col items-center pt-1 pb-2 text-center select-none">
                 <span
                   className={`text-[10px] font-bold tracking-wide leading-none mb-1 ${
                     group.isToday
@@ -1295,12 +1314,12 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   {group.isAnytime ? <Clock className="w-4 h-4" strokeWidth={2} /> : group.dayNum}
                 </span>
 
-                <span className="text-[10px] font-semibold text-slate-400 dark:text-neutral-400 mt-1 leading-none">
+                <span className="text-[10px] font-medium text-slate-400 dark:text-neutral-400 mt-1 leading-none">
                   {group.weekdayLabel}
                 </span>
               </div>
 
-              {/* Right Chronological Task Column with Vertical Guide Line & Dots */}
+              {/* Right Chronological Timeline Axis + Compact Scannable Task Cards */}
               <div className="relative flex-1 min-w-0 pl-4 space-y-2.5">
                 {/* Continuous Hairline Vertical Guide */}
                 <span
@@ -1308,43 +1327,142 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   className="pointer-events-none absolute left-[4px] top-3 bottom-3 w-[1.5px] rounded-full bg-slate-200/85 dark:bg-white/12"
                 />
 
-                {group.items.map(({ post, timeText }) => {
+                {group.items.map(({ post, timeText, isUrgent, urgentText }) => {
                   const dotColor = getCategoryMeta(post.category).macaronDotColor;
+                  const isBookmarked = effectivePinnedIds.includes(post.id);
+                  const isOnlineTask = post.category === 'online_survey' || Boolean(post.isOnline);
+                  const localizedLoc = isOnlineTask
+                    ? lang === 'zh'
+                      ? '線上進行'
+                      : 'Online'
+                    : localizeLocationName(post.locationName, lang, post.locationNameEn);
+                  const rewardLabel =
+                    post.rewardAmount === 0
+                      ? lang === 'zh'
+                        ? '無酬互助'
+                        : 'Free'
+                      : `NT$ ${post.rewardAmount}`;
+                  const isCompleted =
+                    post.status === 'completed' ||
+                    post.status === 'closed' ||
+                    post.status === 'cancelled';
+
                   return (
-                    <div key={post.id} className="relative space-y-1">
-                      {/* Colored Timeline Node Dot */}
+                    <div key={post.id} className="relative">
+                      {/* Aligned Timeline Node Dot (Urgent orange-red within 2h) */}
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute -left-[15.5px] top-[7px] w-2.5 h-2.5 rounded-full ring-[2px] ring-[#F8FAFC] dark:ring-[#121316]"
-                        style={{
-                          backgroundColor: `color-mix(in srgb, ${dotColor} 78%, #FFFFFF)`,
-                        }}
+                        className={`pointer-events-none absolute -left-[15.5px] top-[14px] w-2.5 h-2.5 rounded-full ring-[2px] ring-[#F8FAFC] dark:ring-[#121316] ${
+                          isUrgent
+                            ? 'bg-orange-500 shadow-[0_0_0_4px_rgba(249,115,22,0.22)]'
+                            : ''
+                        }`}
+                        style={
+                          isUrgent
+                            ? undefined
+                            : {
+                                backgroundColor: `color-mix(in srgb, ${dotColor} 78%, #FFFFFF)`,
+                              }
+                        }
                       />
 
-                      {/* Exact Execution / Deadline Time Label */}
-                      <div className="flex items-center gap-1.5 pl-1 text-[11px] font-mono font-semibold text-slate-500 dark:text-neutral-400 tabular-nums leading-none">
-                        <span>{timeText}</span>
-                        {!group.isAnytime && (
-                          <span className="text-slate-300 dark:text-neutral-600">·</span>
-                        )}
-                        {!group.isAnytime && (
-                          <span className="font-sans text-[10px] font-medium text-slate-400 dark:text-neutral-500">
-                            {group.shortDateText}
-                          </span>
-                        )}
-                      </div>
-
-                      <CleanTaskCard
-                        post={post}
-                        currentUser={currentUser}
-                        nowMs={nowMs}
-                        isPausedByReview={Boolean(underReviewTaskIds?.has(post.id))}
-                        showCategoryBadge={selectedCategory === 'all'}
-                        isBookmarked={effectivePinnedIds.includes(post.id)}
-                        onToggleBookmark={handleTogglePinBookmark}
+                      {/* Compact Timeline-Specific Card */}
+                      <div
                         onClick={() => onSelectPost(post)}
-                        lang={lang}
-                      />
+                        className={`relative rounded-2xl px-3.5 py-2.5 space-y-1.5 transition-all cursor-pointer active:scale-[0.99] hover:border-slate-900/20 dark:hover:border-white/30 ${
+                          isCompleted ? 'opacity-45' : ''
+                        } ${LIQUID_GLASS_CARD} ${
+                          isUrgent
+                            ? 'border-orange-300/70 dark:border-orange-400/35 bg-orange-50/45 dark:bg-orange-500/[0.08]'
+                            : ''
+                        }`}
+                      >
+                        {/* Top Row: Deadline / Urgent Countdown + Optional Pinned + Bookmark */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                            <span
+                              className={`text-[11px] font-mono tabular-nums leading-none ${
+                                isUrgent
+                                  ? 'font-bold text-orange-600 dark:text-orange-400'
+                                  : 'font-semibold text-slate-500 dark:text-neutral-400'
+                              }`}
+                            >
+                              {isUrgent ? urgentText : timeText}
+                            </span>
+
+                            {isUrgent && (
+                              <span className="text-[10px] font-mono text-orange-500/85 dark:text-orange-300/85 tabular-nums leading-none">
+                                ({timeText})
+                              </span>
+                            )}
+
+                            {isBookmarked && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-300 leading-none">
+                                <Pin className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
+                                <span>{lang === 'zh' ? '已置頂' : 'Pinned'}</span>
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              triggerHaptic('light');
+                              handleTogglePinBookmark(post.id);
+                            }}
+                            aria-label={
+                              isBookmarked
+                                ? lang === 'zh'
+                                  ? '取消收藏置頂'
+                                  : 'Unpin task'
+                                : lang === 'zh'
+                                  ? '收藏並置頂'
+                                  : 'Bookmark & pin task'
+                            }
+                            className="p-0.5 -mr-0.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 active:scale-125 transition-transform cursor-pointer shrink-0"
+                          >
+                            <Bookmark
+                              className={`w-3.5 h-3.5 transition-colors ${
+                                isBookmarked
+                                  ? 'fill-[#F59E0B] text-[#F59E0B]'
+                                  : 'text-slate-400 dark:text-slate-500 hover:text-amber-500'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        {/* Middle: Scannable Task Title */}
+                        <h3 className="text-[13px] sm:text-sm font-bold text-slate-900 dark:text-neutral-50 leading-snug line-clamp-1 sm:line-clamp-2">
+                          {lang === 'en' && post.titleEn
+                            ? post.titleEn
+                            : lang === 'en'
+                              ? getCachedTranslation(post.title) || post.title
+                              : post.title}
+                        </h3>
+
+                        {/* Bottom Row: Location Tag · Reward Amount */}
+                        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                          <span className="inline-flex items-center gap-1 text-slate-500 dark:text-neutral-400 min-w-0 truncate">
+                            {isOnlineTask ? (
+                              <Globe className="w-3 h-3 shrink-0 text-slate-400 dark:text-neutral-500" />
+                            ) : (
+                              <MapPin className="w-3 h-3 shrink-0 text-slate-400 dark:text-neutral-500" />
+                            )}
+                            <span className="truncate">{localizedLoc}</span>
+                          </span>
+
+                          <span
+                            className={`font-mono font-extrabold tabular-nums whitespace-nowrap shrink-0 ${
+                              isUrgent
+                                ? 'text-orange-700 dark:text-orange-300'
+                                : 'text-slate-900 dark:text-neutral-50'
+                            }`}
+                          >
+                            {rewardLabel}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   );
                 })}
