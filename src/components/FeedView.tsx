@@ -23,6 +23,7 @@ import {
   normalizeToPrimaryCategory,
   PrimaryTaskCategory,
   EIGHT_TASK_CATEGORIES,
+  getCategoryMeta,
 } from '../utils/categories';
 import { getCachedTranslation, isPostExpired } from '../utils/formatters';
 import { getEffectiveMutualDirection } from '../config/appConfig';
@@ -699,41 +700,129 @@ export const FeedView: React.FC<FeedViewProps> = ({
   ]);
 
   const timelineGroups = useMemo(() => {
-    const chronoSorted = [...postsWithDistance].sort(
-      (a, b) => (b.createdAtMs ?? nowMs) - (a.createdAtMs ?? nowMs)
-    );
-    const map = new Map<
-      string,
-      {
-        dateKey: string;
-        dayNum: string;
-        monthLabel: string;
-        weekdayLabel: string;
-        items: typeof postsWithDistance;
-      }
-    >();
     const weekdayNamesZh = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
     const weekdayNamesEn = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-    chronoSorted.forEach((post) => {
-      const ts = post.createdAtMs ?? nowMs;
-      const d = new Date(ts);
+
+    const nowDate = new Date(nowMs);
+    const todayStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+    const tomorrowStart = todayStart + 86400000;
+
+    type TimelineEntry = {
+      post: (typeof postsWithDistance)[number];
+      sortTs: number;
+      timeText: string;
+    };
+
+    type TimelineGroup = {
+      dateKey: string;
+      daySortOrder: number;
+      isToday: boolean;
+      isTomorrow: boolean;
+      isAnytime: boolean;
+      eyebrowLabel: string;
+      dayNum: string;
+      weekdayLabel: string;
+      shortDateText: string;
+      items: TimelineEntry[];
+    };
+
+    const groupMap = new Map<string, TimelineGroup>();
+    const anytimeItems: TimelineEntry[] = [];
+
+    const formatClock = (ts: number) => {
+      const dt = new Date(ts);
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mm = String(dt.getMinutes()).padStart(2, '0');
+      return `${hh}:${mm}`;
+    };
+
+    postsWithDistance.forEach((post) => {
+      const hasDeadline = typeof post.expireAtMs === 'number' && Number.isFinite(post.expireAtMs) && post.expireAtMs > 0;
+      const hasCreated = typeof post.createdAtMs === 'number' && Number.isFinite(post.createdAtMs) && post.createdAtMs > 0;
+      const targetTs = hasDeadline ? post.expireAtMs! : hasCreated ? post.createdAtMs! : null;
+
+      if (targetTs === null) {
+        anytimeItems.push({
+          post,
+          sortTs: Number.MAX_SAFE_INTEGER,
+          timeText: lang === 'zh' ? '隨時' : 'Any',
+        });
+        return;
+      }
+
+      const d = new Date(targetTs);
+      const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
       const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const mNum = d.getMonth() + 1;
+      const m = String(mNum).padStart(2, '0');
       const day = String(d.getDate()).padStart(2, '0');
       const key = `${y}-${m}-${day}`;
-      if (!map.has(key)) {
-        map.set(key, {
+      const isToday = dayStart === todayStart;
+      const isTomorrow = dayStart === tomorrowStart;
+
+      if (!groupMap.has(key)) {
+        const eyebrowLabel = isToday
+          ? lang === 'zh'
+            ? '今天'
+            : 'TODAY'
+          : isTomorrow
+            ? lang === 'zh'
+              ? '明天'
+              : 'TMR'
+            : lang === 'zh'
+              ? `${mNum}月`
+              : d.toLocaleString('en-US', { month: 'short' }).toUpperCase();
+
+        groupMap.set(key, {
           dateKey: key,
-          dayNum: day,
-          monthLabel: `${d.getMonth() + 1}月`,
+          daySortOrder: dayStart,
+          isToday,
+          isTomorrow,
+          isAnytime: false,
+          eyebrowLabel,
+          dayNum: String(d.getDate()),
           weekdayLabel:
             lang === 'zh' ? weekdayNamesZh[d.getDay()] : weekdayNamesEn[d.getDay()],
+          shortDateText: `${mNum}/${d.getDate()}`,
           items: [],
         });
       }
-      map.get(key)!.items.push(post);
+
+      groupMap.get(key)!.items.push({
+        post,
+        sortTs: targetTs,
+        timeText: hasDeadline
+          ? lang === 'zh'
+            ? `${formatClock(targetTs)} 截止`
+            : `Due ${formatClock(targetTs)}`
+          : formatClock(targetTs),
+      });
     });
-    return Array.from(map.values());
+
+    // Sort dated groups chronologically nearest -> farthest; inside each day sort earliest -> latest
+    const sortedGroups = Array.from(groupMap.values())
+      .sort((a, b) => a.daySortOrder - b.daySortOrder)
+      .map((g) => ({
+        ...g,
+        items: g.items.sort((a, b) => a.sortTs - b.sortTs),
+      }));
+
+    if (anytimeItems.length > 0) {
+      sortedGroups.push({
+        dateKey: 'anytime',
+        daySortOrder: Number.MAX_SAFE_INTEGER,
+        isToday: false,
+        isTomorrow: false,
+        isAnytime: true,
+        eyebrowLabel: lang === 'zh' ? '彈性' : 'FLEX',
+        dayNum: '∞',
+        weekdayLabel: lang === 'zh' ? '隨時' : 'Anytime',
+        shortDateText: lang === 'zh' ? '彈性時間' : 'Anytime',
+        items: anytimeItems,
+      });
+    }
+
+    return sortedGroups;
   }, [postsWithDistance, nowMs, lang]);
 
   const markCategoryAsSeen = (cat: 'all' | PrimaryTaskCategory) => {
@@ -1175,40 +1264,92 @@ export const FeedView: React.FC<FeedViewProps> = ({
           </div>
         </div>
       ) : displayMode === 'timeline' ? (
-        <div className="space-y-5">
+        <div className="space-y-6 pb-4">
           {timelineGroups.map((group) => (
-            <div key={group.dateKey} className="flex items-start gap-3">
-              {/* Borderless Sticky Oversized Date Rail */}
-              <div className="sticky top-[68px] z-10 w-14 sm:w-16 self-start shrink-0 flex flex-col items-center justify-center py-2 text-center select-none">
-                <span className="text-[10px] font-bold tracking-wide text-slate-500 dark:text-neutral-400">
-                  {group.monthLabel}
+            <section
+              key={group.dateKey}
+              className="flex items-start gap-2.5 sm:gap-3.5"
+              aria-label={group.isAnytime ? group.shortDateText : `${group.eyebrowLabel} ${group.shortDateText}`}
+            >
+              {/* Left Sticky Date Rail (iOS Calendar Push-Out Physics) */}
+              <div className="sticky top-[64px] z-10 w-14 sm:w-16 self-start shrink-0 flex flex-col items-center pt-1 pb-2 text-center select-none">
+                <span
+                  className={`text-[10px] font-bold tracking-wide leading-none mb-1 ${
+                    group.isToday
+                      ? 'text-slate-900 dark:text-white'
+                      : 'text-slate-500 dark:text-neutral-400'
+                  }`}
+                >
+                  {group.eyebrowLabel}
                 </span>
-                <span className="text-2xl font-extrabold font-mono leading-tight text-slate-900 dark:text-neutral-50 tabular-nums">
-                  {group.dayNum}
+
+                <span
+                  className={`min-w-[38px] h-[38px] px-1.5 rounded-full inline-flex items-center justify-center font-mono tabular-nums text-xl font-extrabold leading-none transition-colors ${
+                    group.isToday
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-[0_6px_16px_rgba(15,23,42,0.18)]'
+                      : group.isAnytime
+                        ? 'bg-white/75 dark:bg-white/[0.08] border border-white/85 dark:border-white/15 text-slate-600 dark:text-neutral-300 text-base'
+                        : 'text-slate-900 dark:text-neutral-50'
+                  }`}
+                >
+                  {group.isAnytime ? <Clock className="w-4 h-4" strokeWidth={2} /> : group.dayNum}
                 </span>
-                <span className="text-[10px] font-semibold text-slate-500 dark:text-neutral-400">
+
+                <span className="text-[10px] font-semibold text-slate-400 dark:text-neutral-400 mt-1 leading-none">
                   {group.weekdayLabel}
                 </span>
               </div>
 
-              {/* Right Chronological Task Cards */}
-              <div className="flex-1 min-w-0 space-y-2.5">
-                {group.items.map((post) => (
-                  <CleanTaskCard
-                    key={post.id}
-                    post={post}
-                    currentUser={currentUser}
-                    nowMs={nowMs}
-                    isPausedByReview={Boolean(underReviewTaskIds?.has(post.id))}
-                    showCategoryBadge={selectedCategory === 'all'}
-                    isBookmarked={effectivePinnedIds.includes(post.id)}
-                    onToggleBookmark={handleTogglePinBookmark}
-                    onClick={() => onSelectPost(post)}
-                    lang={lang}
-                  />
-                ))}
+              {/* Right Chronological Task Column with Vertical Guide Line & Dots */}
+              <div className="relative flex-1 min-w-0 pl-4 space-y-2.5">
+                {/* Continuous Hairline Vertical Guide */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-[4px] top-3 bottom-3 w-[1.5px] rounded-full bg-slate-200/85 dark:bg-white/12"
+                />
+
+                {group.items.map(({ post, timeText }) => {
+                  const dotColor = getCategoryMeta(post.category).macaronDotColor;
+                  return (
+                    <div key={post.id} className="relative space-y-1">
+                      {/* Colored Timeline Node Dot */}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -left-[15.5px] top-[7px] w-2.5 h-2.5 rounded-full ring-[2px] ring-[#F8FAFC] dark:ring-[#121316]"
+                        style={{
+                          backgroundColor: `color-mix(in srgb, ${dotColor} 78%, #FFFFFF)`,
+                        }}
+                      />
+
+                      {/* Exact Execution / Deadline Time Label */}
+                      <div className="flex items-center gap-1.5 pl-1 text-[11px] font-mono font-semibold text-slate-500 dark:text-neutral-400 tabular-nums leading-none">
+                        <span>{timeText}</span>
+                        {!group.isAnytime && (
+                          <span className="text-slate-300 dark:text-neutral-600">·</span>
+                        )}
+                        {!group.isAnytime && (
+                          <span className="font-sans text-[10px] font-medium text-slate-400 dark:text-neutral-500">
+                            {group.shortDateText}
+                          </span>
+                        )}
+                      </div>
+
+                      <CleanTaskCard
+                        post={post}
+                        currentUser={currentUser}
+                        nowMs={nowMs}
+                        isPausedByReview={Boolean(underReviewTaskIds?.has(post.id))}
+                        showCategoryBadge={selectedCategory === 'all'}
+                        isBookmarked={effectivePinnedIds.includes(post.id)}
+                        onToggleBookmark={handleTogglePinBookmark}
+                        onClick={() => onSelectPost(post)}
+                        lang={lang}
+                      />
+                    </div>
+                  );
+                })}
               </div>
-            </div>
+            </section>
           ))}
         </div>
       ) : (

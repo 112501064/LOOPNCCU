@@ -178,8 +178,8 @@ const TIP_CONTENT: Record<TipKey, TipCopy> = {
       },
       {
         Icon: Clock,
-        zh: '切換時間軸動態模式：點擊右上角視圖切換按鈕，可切換至「時間軸模式」掌握任務發佈時序（在時間軸模式下可再點回列表模式）。',
-        en: 'Tap the top-right toggle to switch between Standard List and Timeline view',
+        zh: '切換時間軸動態模式：點擊右上角視圖切換按鈕，可切換至「時間軸模式」掌握任務截止時序（在時間軸模式下可再點回列表模式）。',
+        en: 'Tap the top-right toggle to switch between Standard List and Deadline Timeline view',
       },
       {
         Icon: Bookmark,
